@@ -3,181 +3,207 @@ package edu.pucmm.eict.jws;
 import io.javalin.Javalin;
 import io.javalin.http.sse.SseClient;
 import io.javalin.http.staticfiles.Location;
-import io.javalin.plugin.bundled.RouteOverviewPlugin;
-import org.eclipse.jetty.websocket.api.Session;
+import io.javalin.websocket.WsContext;
 
-import java.io.IOException;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static j2html.TagCreator.*;
-import static j2html.TagCreator.a;
 
+/**
+ * Aplicación de demostración de tres técnicas de comunicación cliente/servidor:
+ *
+ *   1) Polling      -> el cliente pregunta al servidor cada cierto tiempo (HTTP).
+ *   2) Server-Sent  -> el servidor "empuja" eventos al cliente (una sola vía).
+ *   3) WebSocket    -> canal full-duplex: ambos extremos envían cuando quieren.
+ *
+ * Está pensada como complemento práctico del módulo de WebSocket. Cada bloque
+ * está comentado para que el estudiante relacione el código con la teoría.
+ *
+ * NOVEDAD Javalin 7: TODAS las rutas (HTTP, WebSocket y SSE) deben declararse
+ * DENTRO del bloque de configuración `Javalin.create(config -> { ... })`,
+ * usando `config.routes`. Ya no se pueden añadir rutas después de `.start()`.
+ */
 public class Main {
 
-    //Creando el repositorio de las sesiones recibidas.
-    public static List<Session> usuariosConectados = new ArrayList<>();
-    public static List<SseClient> listaSseUsuario = new ArrayList<>();
+    /**
+     * Repositorio de clientes conectados por WebSocket.
+     *
+     * En Javalin 7 guardamos el {@link WsContext} (no la Session de Jetty):
+     * trae el método cómodo {@code send(...)} y funciona como identificador
+     * único de cada conexión. Usamos una cola concurrente porque varias hebras
+     * (la de cada conexión y la nuestra) pueden tocar la lista a la vez.
+     */
+    public static final Queue<WsContext> usuariosConectados = new ConcurrentLinkedQueue<>();
+
+    /** Repositorio de clientes suscritos a Server-Sent Events. */
+    public static final Queue<SseClient> listaSseUsuario = new ConcurrentLinkedQueue<>();
 
     public static void main(String[] args) {
-        System.out.println("Hola Mundo en Javalin - Socket");
-        //inicio del servidor.
-        Javalin app = Javalin.create(javalinConfig -> {
-            javalinConfig.staticFiles.add(staticFileConfig -> {
-                staticFileConfig.hostedPath = "/";
-                staticFileConfig.directory = "/publico";
-                staticFileConfig.location = Location.CLASSPATH;
-                staticFileConfig.aliasCheck = null;
-                staticFileConfig.precompress = false;
+        System.out.println("Iniciando demo Javalin - Polling / SSE / WebSocket");
 
+        Javalin app = Javalin.create(config -> {
+
+            // --- Archivos estáticos (HTML, JS, CSS) servidos desde el classpath ---
+            // Quedan disponibles bajo "/", p.ej. /ejemploWebSocket.html
+            config.staticFiles.add(staticFiles -> {
+                staticFiles.hostedPath = "/";
+                staticFiles.directory = "/publico";
+                staticFiles.location = Location.CLASSPATH;
             });
 
-            javalinConfig.plugins.register((new RouteOverviewPlugin("/rutas")));
+            // --- Plugin que lista todas las rutas registradas en /rutas ---
+            config.bundledPlugins.enableRouteOverview("/rutas");
 
-        }).start(getHerokuAssignedPort());
+            // -----------------------------------------------------------------
+            // RUTAS HTTP
+            // -----------------------------------------------------------------
 
-        //
-        app.get("/", ctx -> {
-            String tramaHtml = html(
-                    j2html.TagCreator.head(title("Ejemplo de WebSocket")),
-                    body(
-                            h1("Ejemplo de Ajax y WebSocket"),
-                            h2(a("Ejemplo Polling").withHref("/ejemploPolling.html")),
-                            h2(a("Ejemplo Server Sent").withHref("/ejemploServerSent.html")),
-                            h2(a("Ejemplo WebSocket").withHref("/ejemploWebSocket.html"))
-                    )).render();
-            ctx.html(tramaHtml);
-        });
-
-        /**
-         * http://localhost:7000/polling
-         */
-        app.get("/polling", ctx -> {
-            SimpleDateFormat format = new SimpleDateFormat("dd-MM-yyyy HH:mm:ss");
-            ctx.result(""+format.format(new Date()));
-        });
-
-        /**
-         * http://localhost:7000/enviarMensaje?mensaje=Hola Mundo
-         */
-        app.get("/enviarMensaje", ctx -> {
-            String mensaje = ctx.queryParam("mensaje");
-            enviarMensajeAClientesConectados(mensaje, "rojo");
-            ctx.result("Enviando mensaje: "+mensaje);
-        });
-
-        /**
-         * Filtro para activarse antes de la llamadas al contexto.
-         */
-        app.wsBefore("/mensajeServidor", wsHandler -> {
-            System.out.println("Filtro para WS antes de la llamada ws");
-            //ejecutar cualquier evento antes...
-        });
-
-        /**
-         * Definición del WS en Javalin en contexto
-         */
-        app.ws("/mensajeServidor", ws -> {
-
-            ws.onConnect(ctx -> {
-                System.out.println("Conexión Iniciada - "+ctx.getSessionId());
-                usuariosConectados.add(ctx.session);
+            // Página de inicio con los enlaces a cada ejemplo (HTML generado con j2html).
+            config.routes.get("/", ctx -> {
+                String tramaHtml = html(
+                        head(
+                                title("Ejemplos de comunicación en tiempo real"),
+                                meta().attr("charset", "UTF-8")
+                        ),
+                        body(
+                                h1("Ajax, Server-Sent Events y WebSocket con Javalin"),
+                                p("Demostración docente. Abre las DevTools (pestaña Red) para observar el tráfico."),
+                                ul(
+                                        li(a("Ejemplo Polling (HTTP cada 1s)").withHref("/ejemploPolling.html")),
+                                        li(a("Ejemplo Server-Sent Events (servidor -> cliente)").withHref("/ejemploServerSent.html")),
+                                        li(a("Ejemplo WebSocket (full-duplex)").withHref("/ejemploWebSocket.html")),
+                                        li(a("Ver todas las rutas registradas").withHref("/rutas"))
+                                )
+                        )
+                ).render();
+                ctx.html(tramaHtml);
             });
 
-            ws.onMessage(ctx -> {
-                //Puedo leer los header, parametros entre otros.
-                ctx.headerMap();
-                ctx.pathParamMap();
-                ctx.queryParamMap();
-                //
-                System.out.println("Mensaje Recibido de "+ctx.getSessionId()+" ====== ");
-                System.out.println("Mensaje: "+ctx.message());
-                System.out.println("================================");
-                //
-                enviarMensajeAClientesConectados(ctx.message(), "azul");
+            // Endpoint de POLLING: el cliente lo consulta repetidamente para
+            // obtener la hora del servidor. Cada llamada es una petición HTTP
+            // independiente (con todo su overhead de cabeceras).
+            // Prueba: http://localhost:7000/polling
+            config.routes.get("/polling", ctx -> ctx.result(fechaActual()));
+
+            // Permite, desde el navegador, inyectar un mensaje que se reenviará
+            // (broadcast) a todos los clientes WebSocket conectados.
+            // Prueba: http://localhost:7000/enviarMensaje?mensaje=Hola
+            config.routes.get("/enviarMensaje", ctx -> {
+                String mensaje = ctx.queryParam("mensaje");
+                enviarMensajeAClientesConectados(mensaje, "rojo");
+                ctx.result("Enviando mensaje: " + mensaje);
             });
 
-            ws.onBinaryMessage(ctx -> {
-                System.out.println("Mensaje Recibido Binario "+ctx.getSessionId()+" ====== ");
-                System.out.println("Mensaje: "+ctx.data().length);
-                System.out.println("================================");
-            });
+            // -----------------------------------------------------------------
+            // WEBSOCKET — canal full-duplex en /mensajeServidor
+            // -----------------------------------------------------------------
 
-            ws.onClose(ctx -> {
-                System.out.println("Conexión Cerrada - "+ctx.getSessionId());
-                usuariosConectados.remove(ctx.session);
-            });
+            // Filtros wsBefore / wsAfter: se ejecutan alrededor de los eventos WS.
+            config.routes.wsBefore("/mensajeServidor", ws ->
+                    ws.onConnect(ctx -> System.out.println("[wsBefore] nueva conexión: " + ctx.sessionId())));
 
-            ws.onError(ctx -> {
-                System.out.println("Ocurrió un error en el WS");
-            });
-        });
+            config.routes.ws("/mensajeServidor", ws -> {
 
-        /**
-         * Filtro para activarse despues de la llamadas al contexto.
-         */
-        app.wsAfter("/mensajeServidor", wsHandler -> {
-            System.out.println("Filtro para WS despues de la llamada al WS");
-            //ejecutar cualquier evento antes...
-        });
-
-        //Caso de los Server-sent Events.
-        app.sse("/evento-servidor", sseClient -> {
-            System.out.println("Agregando cliente para evento del servidor: ");
-            sseClient.keepAlive();
-            sseClient.sendEvent("conectado","Conectando ");
-            listaSseUsuario.add(sseClient);
-            sseClient.onClose(() -> {
-                listaSseUsuario.remove(sseClient);
-            });
-        });
-
-        //Enviando el evento...
-        new Thread(() -> {
-            while(true){
-                List<SseClient> listaTmp = new CopyOnWriteArrayList<>(listaSseUsuario);
-                listaTmp.forEach(sseClient -> {
-                    System.out.println("Enviando informacion...");
-                    sseClient.sendEvent("ping", ""+new SimpleDateFormat("dd/MM/yyyy HH:mm:ss").format(new Date()));
+                // Se dispara una vez, tras completar el handshake (HTTP 101).
+                ws.onConnect(ctx -> {
+                    ctx.enableAutomaticPings();   // ping/pong de control para mantener viva la conexión
+                    usuariosConectados.add(ctx);
+                    System.out.println("Conexión iniciada - " + ctx.sessionId()
+                            + " (conectados: " + usuariosConectados.size() + ")");
                 });
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            }
-        }).start();
 
+                // Mensaje de texto recibido desde un cliente.
+                ws.onMessage(ctx -> {
+                    String mensaje = ctx.message();
+                    // Los "latidos" del heartbeat del cliente ({"type":"ping"}) son
+                    // mensajes de control: los reconocemos y NO los reenviamos al chat.
+                    if (mensaje.contains("\"type\":\"ping\"")) {
+                        return;
+                    }
+                    System.out.println("Mensaje de " + ctx.sessionId() + ": " + mensaje);
+                    // Reenviamos (broadcast) a todos los conectados, incluido el emisor.
+                    enviarMensajeAClientesConectados(mensaje, "azul");
+                });
+
+                // Mensaje binario (ArrayBuffer/Blob desde el navegador).
+                ws.onBinaryMessage(ctx ->
+                        System.out.println("Binario de " + ctx.sessionId() + ": " + ctx.data().remaining() + " bytes"));
+
+                // El cliente cerró la conexión (o se perdió).
+                ws.onClose(ctx -> {
+                    usuariosConectados.remove(ctx);
+                    System.out.println("Conexión cerrada - " + ctx.sessionId()
+                            + " código=" + ctx.status() + " (conectados: " + usuariosConectados.size() + ")");
+                });
+
+                ws.onError(ctx -> System.out.println("Error en el WebSocket: " + ctx.error()));
+            });
+
+            config.routes.wsAfter("/mensajeServidor", ws ->
+                    ws.onMessage(ctx -> System.out.println("[wsAfter] mensaje procesado de " + ctx.sessionId())));
+
+            // -----------------------------------------------------------------
+            // SERVER-SENT EVENTS — flujo servidor -> cliente en /evento-servidor
+            // -----------------------------------------------------------------
+            config.routes.sse("/evento-servidor", sseClient -> {
+                System.out.println("Nuevo cliente SSE conectado");
+                sseClient.keepAlive();                       // mantener la conexión abierta
+                sseClient.sendEvent("conectado", "Conectado al flujo de eventos");
+                listaSseUsuario.add(sseClient);
+                sseClient.onClose(() -> listaSseUsuario.remove(sseClient));
+            });
+
+        }).start(puertoServidor());
+
+        // Hebra que cada segundo envía la hora a todos los clientes SSE.
+        // Usamos un ScheduledExecutorService (en lugar de Thread + sleep) por ser
+        // la forma idiomática y porque se apaga limpiamente al cerrar la app.
+        ScheduledExecutorService planificador = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread hilo = new Thread(runnable, "sse-emisor");
+            hilo.setDaemon(true);   // no impide que la JVM termine
+            return hilo;
+        });
+        planificador.scheduleAtFixedRate(
+                () -> listaSseUsuario.forEach(cliente -> cliente.sendEvent("ping", fechaActual())),
+                1, 1, TimeUnit.SECONDS);
+
+        // Cierre ordenado al detener la aplicación (Ctrl+C / docker stop).
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            planificador.shutdownNow();
+            app.stop();
+        }));
     }
 
     /**
-     * Permite enviar un mensaje al cliente.
-     * Ver uso de la librería: https://j2html.com/
-     * @param mensaje
-     * @param color
+     * Envía un mensaje HTML a todos los clientes conectados por WebSocket.
+     * El texto se envuelve en un &lt;p&gt; con una clase de color para que el
+     * navegador pueda darle estilo. Ver uso de j2html: https://j2html.com
      */
-    public static void enviarMensajeAClientesConectados(String mensaje, String color){
-        for(Session sesionConectada : usuariosConectados){
-            try {
-                sesionConectada.getRemote().sendString(p(mensaje).withClass(color).render());
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
+    public static void enviarMensajeAClientesConectados(String mensaje, String color) {
+        if (mensaje == null) {
+            return;
         }
+        String html = p(mensaje).withClass(color).render();
+        usuariosConectados.forEach(ctx -> ctx.send(html));
+    }
+
+    /** Fecha y hora actual del servidor, formateada para mostrarse al cliente. */
+    private static String fechaActual() {
+        return new SimpleDateFormat("dd-MM-yyyy HH:mm:ss").format(new Date());
     }
 
     /**
-     * Metodo para indicar el puerto en Heroku
-     * @return
+     * Puerto en el que escucha el servidor. Se toma de la variable de entorno
+     * PORT (útil en Docker o plataformas cloud) y, si no existe, usa 7000.
      */
-    static int getHerokuAssignedPort() {
-        ProcessBuilder processBuilder = new ProcessBuilder();
-        if (processBuilder.environment().get("PORT") != null) {
-            return Integer.parseInt(processBuilder.environment().get("PORT"));
-        }
-        return 7000; //Retorna el puerto por defecto en caso de no estar en Heroku.
+    private static int puertoServidor() {
+        String port = System.getenv("PORT");
+        return (port != null) ? Integer.parseInt(port) : 7000;
     }
 }

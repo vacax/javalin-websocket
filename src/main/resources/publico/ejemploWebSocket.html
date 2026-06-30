@@ -1,79 +1,115 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Ejemplo Cliente de WebSocket</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ejemplo · WebSocket (full-duplex)</title>
     <style>
-        .rojo {
-            color: red;
-        }
-
-        .azul {
-            color: blue;
-        }
+        body { font-family: system-ui, sans-serif; max-width: 700px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+        code { background: #f0f0f0; padding: .1rem .3rem; border-radius: 4px; }
+        input, button { font-size: 1rem; padding: .4rem .6rem; }
+        .estado { font-weight: bold; }
+        #mensajeServidor { border: 1px solid #ddd; border-radius: 6px; padding: .5rem 1rem; min-height: 3rem; margin-top: 1rem; }
+        /* El servidor envía los mensajes envueltos en <p class="azul"> o <p class="rojo"> */
+        .rojo { color: red; }
+        .azul { color: blue; }
+        .nota { background: #fffbe6; border-left: 4px solid #f90; padding: .6rem 1rem; }
     </style>
-    <script src="/js/jquery-3.2.1.min.js"></script>
-    <script>
-        //abriendo el objeto para el websocket
-        var webSocket;
-        var tiempoReconectar = 5000;
-
-
-
-        $(document).ready(function(){
-            console.info("Iniciando Jquery -  Ejemplo WebServices");
-
-            conectar();
-
-            $("#boton").click(function(){
-                webSocket.send($("#mensajeCliente").val());
-            });
-        });
-
-        /**
-         *
-         * @param mensaje
-         */
-        function recibirInformacionServidor(mensaje){
-            console.log("Recibiendo del servidor: "+mensaje.data)
-            $("#mensajeServidor").append(mensaje.data);
-        }
-        
-        function conectar() {
-            webSocket = new WebSocket("ws://" + location.hostname + ":" + location.port + "/mensajeServidor");
-
-            //indicando los eventos:
-            webSocket.onmessage = function(data){recibirInformacionServidor(data);};
-            webSocket.onopen  = function(e){ console.log("Conectado - status "+this.readyState); };
-            webSocket.onclose = function(e){
-                console.log("Desconectado - status "+this.readyState);
-            };
-        }
-
-        function verificarConexion(){
-            if(!webSocket || webSocket.readyState == 3){
-              conectar();
-            }
-        }
-
-        setInterval(verificarConexion, tiempoReconectar); //para reconectar.
-
-    </script>
 </head>
 <body>
-
-<h1>Ejemplos de llamada WebSocket entre el cliente y el servidor</h1>
-
-<br/>
-<input id="mensajeCliente" type="text" name="mensajeCliente">
-<button id="boton" type="button" >Enviar Mensaje al Servidor</button>
-
+<h1>WebSocket: comunicación full-duplex</h1>
 
 <p>
-    Abra la herramienta de desarrollador web para visualizar las peticiones que realiza el cliente....
+    Un <strong>WebSocket</strong> abre <em>un único</em> canal TCP persistente sobre el que
+    cliente y servidor pueden enviarse mensajes <strong>en cualquier momento</strong> y con muy
+    poca latencia. Escribe abajo y pulsa enviar: tu mensaje viaja al servidor, que lo
+    reenvía (<em>broadcast</em>) a todos los clientes conectados (incluido tú).
 </p>
+
+<p>Estado de la conexión: <span id="estado" class="estado">conectando…</span></p>
+
+<input id="mensajeCliente" type="text" placeholder="Escribe un mensaje…" autocomplete="off">
+<button id="boton" type="button">Enviar al servidor</button>
 
 <div id="mensajeServidor"></div>
 
+<p class="nota">
+    Truco: abre esta página en <strong>dos pestañas</strong> y verás cómo el mensaje de una
+    aparece en ambas. También puedes inyectar mensajes desde el servidor visitando
+    <code>/enviarMensaje?mensaje=Hola</code>.
+</p>
+
+<script>
+    // ---------------------------------------------------------------------
+    // Cliente WebSocket moderno: addEventListener, esquema ws/wss dinámico,
+    // reconexión con backoff exponencial y heartbeat. (Sin jQuery.)
+    // ---------------------------------------------------------------------
+    let socket;
+    let heartbeat;
+    let retardoReconexion = 1000;        // 1 s inicial
+    const retardoMaximo = 30000;         // tope de 30 s
+
+    const $estado = document.getElementById("estado");
+    const $salida = document.getElementById("mensajeServidor");
+
+    function conectar() {
+        // Usa wss:// si la página se sirvió por HTTPS; si no, ws://.
+        const esquema = location.protocol === "https:" ? "wss" : "ws";
+        const url = `${esquema}://${location.host}/mensajeServidor`;
+        socket = new WebSocket(url);
+
+        // open: handshake completado (HTTP 101 Switching Protocols).
+        socket.addEventListener("open", () => {
+            $estado.textContent = "conectado";
+            retardoReconexion = 1000;    // reiniciamos el backoff al conectar
+            iniciarHeartbeat();
+        });
+
+        // message: el servidor nos envía HTML ya formateado; lo insertamos tal cual.
+        socket.addEventListener("message", (evento) => {
+            console.log("Recibido del servidor:", evento.data);
+            $salida.insertAdjacentHTML("beforeend", evento.data);
+        });
+
+        // close: la conexión se cerró; programamos reintento con backoff.
+        socket.addEventListener("close", () => {
+            $estado.textContent = "desconectado, reintentando…";
+            clearInterval(heartbeat);
+            setTimeout(conectar, retardoReconexion);
+            retardoReconexion = Math.min(retardoReconexion * 1.5, retardoMaximo);
+        });
+
+        // error: por seguridad el navegador no da detalles; cerramos para reconectar.
+        socket.addEventListener("error", () => socket.close());
+    }
+
+    // Heartbeat: enviamos un "latido" cada 30 s para que proxies/balanceadores
+    // no cierren la conexión por inactividad.
+    function iniciarHeartbeat() {
+        heartbeat = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ type: "ping" }));
+            }
+        }, 30000);
+    }
+
+    function enviarMensaje() {
+        const $entrada = document.getElementById("mensajeCliente");
+        const texto = $entrada.value.trim();
+        // Solo enviamos si la conexión está abierta y hay texto.
+        if (texto && socket.readyState === WebSocket.OPEN) {
+            socket.send(texto);
+            $entrada.value = "";
+            $entrada.focus();
+        }
+    }
+
+    document.getElementById("boton").addEventListener("click", enviarMensaje);
+    document.getElementById("mensajeCliente").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") enviarMensaje();
+    });
+
+    conectar();
+</script>
 </body>
 </html>

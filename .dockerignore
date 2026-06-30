@@ -1,0 +1,11 @@
+# Artefactos de build y del IDE: no deben entrar en la imagen.
+.git
+.gitignore
+.gradle
+build
+*.iml
+.idea
+README.md
+Dockerfile
+.dockerignore
+docker-compose.yml

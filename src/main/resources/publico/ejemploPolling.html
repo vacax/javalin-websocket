@@ -1,34 +1,49 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Ejemplo Polling</title>
-    <!-- Incluyendo la libreria de JQuery-->
-    <script src="/js/jquery-3.2.1.min.js"></script>
-    <script>
-
-        $(document).ready(function(){
-            console.info("Iniciando Jquery -  Ejemplo Polling");
-            setInterval(consultarFechaServidor, 1000); //Cada un segundo..
-        });
-
-        /**
-         * Busca la fecha del servidor y la visualiza en el ID indicado.
-         */
-        function consultarFechaServidor(){
-            $.get("/polling", function(data){
-                $("#fecha").text(data);
-            });
-        }
-    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ejemplo · Polling (HTTP)</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 700px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+        code { background: #f0f0f0; padding: .1rem .3rem; border-radius: 4px; }
+        .reloj { font-size: 1.4rem; font-weight: bold; color: #0a7; }
+        .nota { background: #fffbe6; border-left: 4px solid #f90; padding: .6rem 1rem; }
+    </style>
 </head>
 <body>
-<h1>Ejemplos de llamada Polling del cliente al servidor</h1>
+<h1>Polling: el cliente pregunta una y otra vez</h1>
+
 <p>
-  La fecha actual en el servidor: <span id="fecha"></span>
+    En <strong>polling</strong> el navegador hace una petición HTTP al servidor a intervalos
+    fijos (aquí, cada segundo) para "preguntar" si hay novedades. Es la técnica más simple,
+    pero cada consulta es una conexión HTTP nueva con todas sus cabeceras: mucho
+    <em>overhead</em> y latencia (te enteras, como mucho, en la próxima consulta).
 </p>
-<p>
-    Abra la herramienta de desarrollador web para visualizar las peticiones que realiza el cliente....
+
+<p>Hora actual del servidor: <span id="fecha" class="reloj">…</span></p>
+
+<p class="nota">
+    Abre las <strong>DevTools → pestaña Red (Network)</strong> y observa cómo se acumula una
+    petición a <code>/polling</code> por segundo, cada una con sus cabeceras.
 </p>
+
+<script>
+    // Usamos fetch (API moderna) en lugar de jQuery $.get.
+    // -------------------------------------------------------------------
+    async function consultarFechaServidor() {
+        try {
+            const respuesta = await fetch("/polling");
+            const texto = await respuesta.text();
+            document.getElementById("fecha").textContent = texto;
+        } catch (error) {
+            console.error("Error al consultar el servidor:", error);
+        }
+    }
+
+    // Primera consulta inmediata y luego una cada 1000 ms.
+    consultarFechaServidor();
+    setInterval(consultarFechaServidor, 1000);
+</script>
 </body>
 </html>

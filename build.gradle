@@ -1,45 +1,56 @@
+// ---------------------------------------------------------------------------
+// Proyecto de demostración: Polling / Server-Sent Events / WebSocket con Javalin
+// Build script en Groovy (Gradle 9.x). Material docente PUCMM - EICT.
+// ---------------------------------------------------------------------------
 plugins {
-    id 'java'
     id 'application'
-    id 'com.github.johnrengelman.shadow' version '7.1.2'
+    // Plugin para generar un "fat JAR" (uber JAR) con todas las dependencias.
+    // Sustituye al antiguo 'com.github.johnrengelman.shadow', sin mantenimiento.
+    id 'com.gradleup.shadow' version '9.4.3'
 }
 
-group 'edu.pucmm.iect.jws'
-version '1.0-SNAPSHOT'
+group = 'edu.pucmm.eict.jws'
+version = '2.0.0'
 
+// Compilamos y ejecutamos sobre Java 25 (LTS). El "toolchain" permite que
+// Gradle seleccione/descargue el JDK 25 automáticamente si hace falta.
 java {
-    sourceCompatibility = '21'
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
 }
-
-mainClassName = 'edu.pucmm.eict.jws.Main'
 
 repositories {
     mavenCentral()
 }
 
+application {
+    mainClass = 'edu.pucmm.eict.jws.Main'
+}
+
 dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.8.1'
-    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.8.1'
-    implementation("io.javalin:javalin:5.3.2")
-    implementation("org.slf4j:slf4j-simple:2.0.3")
-    implementation('com.j2html:j2html:1.0.0')
+    // Javalin 7: micro-framework web (HTTP + WebSocket + SSE) sobre Jetty 12.
+    implementation 'io.javalin:javalin:7.2.2'
 
-    // En la versión 5.3.X separaron las clases del renderizado en otro proyecto
-    implementation("io.javalin:javalin-rendering:5.3.2")
+    // Implementación sencilla de logging para SLF4J (salida por consola).
+    implementation 'org.slf4j:slf4j-simple:2.0.16'
 
-    //Librerías de los sistemas de plantilla utilizados.
-    implementation 'org.freemarker:freemarker:2.3.32'
-    implementation 'org.thymeleaf:thymeleaf:3.1.1.RELEASE'
-    implementation 'org.apache.velocity:velocity-engine-core:2.3'
+    // j2html: generación de HTML desde Java de forma fluida. Ver https://j2html.com
+    implementation 'com.j2html:j2html:1.6.0'
 
+    // Pruebas con JUnit 5 (no hay pruebas aún, pero el andamiaje queda listo).
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 test {
     useJUnitPlatform()
 }
 
-shadowJar{
-    archiveBaseName.set("app")
-    archiveClassifier.set('')
-    archiveVersion.set('')
+// El JAR resultante se llamará simplemente "app.jar" (sin versión ni clasificador)
+// para que sea fácil de copiar dentro de la imagen de Docker.
+shadowJar {
+    archiveBaseName = 'app'
+    archiveClassifier = ''
+    archiveVersion = ''
 }

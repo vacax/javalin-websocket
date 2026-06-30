@@ -1,37 +1,60 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Ejemplo Polling</title>
-    <!-- Incluyendo la libreria de JQuery-->
-    <script src="/js/jquery-3.2.1.min.js"></script>
-    <script>
-
-        $(document).ready(function(){
-            console.info("Iniciando Jquery -  Ejemplo Polling");
-            var evtSource = new EventSource("/evento-servidor");
-
-            evtSource.addEventListener("conectado", function(e) {
-                $("#fecha").text(e.data);
-            }, false);
-
-            evtSource.addEventListener("ping", function(e) {
-                $("#ping").text(e.data);
-            }, false);
-        });
-
-    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ejemplo · Server-Sent Events (SSE)</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 700px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+        code { background: #f0f0f0; padding: .1rem .3rem; border-radius: 4px; }
+        .reloj { font-size: 1.4rem; font-weight: bold; color: #07a; }
+        .estado { font-weight: bold; }
+        .nota { background: #fffbe6; border-left: 4px solid #f90; padding: .6rem 1rem; }
+    </style>
 </head>
 <body>
-<h1>Ejemplos de llamada evento del Servidor al cliente (EventServer)</h1>
+<h1>Server-Sent Events: el servidor empuja datos</h1>
+
 <p>
-  La fecha actual en el servidor: <span id="fecha"></span>
+    Con <strong>SSE</strong> el cliente abre <em>una sola</em> conexión HTTP y el servidor
+    le va <strong>empujando</strong> eventos cuando quiere (servidor → cliente, en una sola
+    dirección). Es ideal para notificaciones, <em>feeds</em> o relojes en vivo. La API
+    <code>EventSource</code> del navegador <strong>reconecta sola</strong> si se cae la conexión.
 </p>
-<p>
-    La fecha actual en el servidor: <span id="ping"></span>
+
+<p>Estado: <span id="estado" class="estado">conectando…</span></p>
+<p>Mensaje de bienvenida: <span id="bienvenida"></span></p>
+<p>Hora del servidor (evento <code>ping</code>): <span id="ping" class="reloj">…</span></p>
+
+<p class="nota">
+    En las <strong>DevTools → Red</strong> verás <em>una</em> petición a
+    <code>/evento-servidor</code> de tipo <code>eventsource</code> que permanece abierta
+    y por la que llegan los eventos.
 </p>
-<p>
-    Abra la herramienta de desarrollador web para visualizar las peticiones que realiza el cliente....
-</p>
+
+<script>
+    // EventSource abre el canal SSE. El navegador envía automáticamente
+    // la cabecera "Accept: text/event-stream", que el servidor exige.
+    const fuente = new EventSource("/evento-servidor");
+
+    // Evento "open": la conexión quedó establecida.
+    fuente.addEventListener("open", () => {
+        document.getElementById("estado").textContent = "conectado";
+    });
+
+    // Eventos con nombre, tal como los envía el servidor (sseClient.sendEvent("nombre", ...)).
+    fuente.addEventListener("conectado", (e) => {
+        document.getElementById("bienvenida").textContent = e.data;
+    });
+
+    fuente.addEventListener("ping", (e) => {
+        document.getElementById("ping").textContent = e.data;
+    });
+
+    // Si hay un error, EventSource intentará reconectar por su cuenta.
+    fuente.addEventListener("error", () => {
+        document.getElementById("estado").textContent = "reconectando…";
+    });
+</script>
 </body>
 </html>
